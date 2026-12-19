@@ -1,0 +1,156 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Wellness Belegung — Bäder Wädenswil</title>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/chartjs-adapter-date-fns@3.0.0/dist/chartjs-adapter-date-fns.bundle.min.js"></script>
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      font-family: system-ui, -apple-system, sans-serif;
+      margin: 0; padding: 24px;
+      background: #f0f2f5; color: #1a1a2e;
+    }
+    h1 { margin: 0 0 2px; font-size: 1.5rem; font-weight: 700; }
+    .subtitle { color: #666; margin: 0 0 24px; font-size: 0.9rem; }
+    .stats {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+      gap: 12px; margin-bottom: 20px;
+    }
+    .stat {
+      background: white; border-radius: 10px; padding: 16px 20px;
+      box-shadow: 0 1px 4px rgba(0,0,0,0.08);
+    }
+    .stat-value { font-size: 2rem; font-weight: 700; line-height: 1; }
+    .stat-label { color: #888; font-size: 0.8rem; margin-top: 4px; }
+    .chart-container {
+      background: white; border-radius: 10px; padding: 20px;
+      box-shadow: 0 1px 4px rgba(0,0,0,0.08);
+    }
+    .footer { margin-top: 12px; font-size: 0.75rem; color: #aaa; text-align: right; }
+    #loading { text-align: center; padding: 60px; color: #888; }
+  </style>
+</head>
+<body>
+  <h1>Wellness Belegung</h1>
+  <p class="subtitle">Bäder Wädenswil · Quelle: countee.ch · Timestamps in Lokalzeit</p>
+
+  <div class="stats">
+    <div class="stat"><div class="stat-value" id="stat-current">—</div><div class="stat-label">Letzte Meldung</div></div>
+    <div class="stat"><div class="stat-value" id="stat-max">—</div><div class="stat-label">Maximum</div></div>
+    <div class="stat"><div class="stat-value" id="stat-avg">—</div><div class="stat-label">Ø Belegung (wenn offen)</div></div>
+    <div class="stat"><div class="stat-value" id="stat-events">—</div><div class="stat-label">Ereignisse total</div></div>
+  </div>
+
+  <div class="chart-container">
+    <div id="loading">Lade Daten…</div>
+    <canvas id="chart" style="display:none"></canvas>
+  </div>
+  <p class="footer" id="footer"></p>
+
+  <script>
+    function parseCSV(text) {
+      const [headerLine, ...lines] = text.trim().split('\n');
+      const headers = headerLine.split(',');
+      return lines
+        .filter(l => l.trim())
+        .map(l => {
+          const vals = l.split(',');
+          return Object.fromEntries(headers.map((h, i) => [h, vals[i] ?? '']));
+        });
+    }
+
+    function renderChart(rows) {
+      const events = rows.map(r => ({ ts: parseInt(r.ts_created), val: parseInt(r.val) }));
+      const vals   = events.map(e => e.val);
+      const last   = events[events.length - 1];
+      const maxVal = Math.max(...vals);
+      const openVals = vals.filter(v => v > 0);
+      const avg    = openVals.length ? openVals.reduce((a, b) => a + b, 0) / openVals.length : 0;
+
+      // Stats
+      const curEl = document.getElementById('stat-current');
+      curEl.textContent = last.val;
+      curEl.className = 'stat-value';
+      document.getElementById('stat-max').textContent = maxVal;
+      document.getElementById('stat-avg').textContent = avg.toFixed(1);
+      document.getElementById('stat-events').textContent = events.length;
+
+      const lastDate = new Date(last.ts * 1000).toLocaleString('de-CH', {
+        day: '2-digit', month: '2-digit', year: 'numeric',
+        hour: '2-digit', minute: '2-digit'
+      });
+      document.getElementById('footer').textContent =
+        `Letzte Aktualisierung: ${lastDate} · Daten ab ${rows[0].datetime.slice(0, 10)}`;
+
+      const points = events.map(e => ({ x: e.ts * 1000, y: e.val }));
+      points.push({ x: Date.now(), y: last.val }); // extend last step to now
+
+      document.getElementById('loading').style.display = 'none';
+      const canvas = document.getElementById('chart');
+      canvas.style.display = 'block';
+
+      new Chart(canvas.getContext('2d'), {
+        type: 'line',
+        data: {
+          datasets: [{
+            label: 'Belegung',
+            data: points,
+            stepped: 'before',
+            borderColor: '#000',
+            backgroundColor: 'rgba(0,0,0,0.05)',
+            fill: true,
+            borderWidth: 2,
+            pointRadius: 3,
+            pointHoverRadius: 5,
+            pointBackgroundColor: '#000',
+            pointBorderColor: '#fff',
+            pointBorderWidth: 1.5,
+          }]
+        },
+        options: {
+          responsive: true,
+          interaction: { mode: 'index', intersect: false },
+          scales: {
+            x: {
+              type: 'time',
+              time: { tooltipFormat: 'dd.MM.yyyy HH:mm', displayFormats: { hour: 'HH:mm', day: 'dd.MM.' } },
+              title: { display: true, text: 'Zeit' },
+              grid: { color: '#f0f0f0' }
+            },
+            y: {
+              beginAtZero: true,
+              max: Math.max(maxVal + 1, 7),
+              title: { display: true, text: 'Anzahl Personen' },
+              ticks: { stepSize: 1 },
+              grid: { color: '#f0f0f0' }
+            }
+          },
+          plugins: {
+            legend: { display: false },
+            tooltip: {
+              callbacks: {
+                label: ctx => `${ctx.parsed.y} Person${ctx.parsed.y !== 1 ? 'en' : ''} im Wellness`,
+                title: ctxArr => new Date(ctxArr[0].parsed.x).toLocaleString('de-CH', {
+                  weekday: 'short', day: '2-digit', month: '2-digit',
+                  hour: '2-digit', minute: '2-digit'
+                })
+              }
+            }
+          }
+        }
+      });
+    }
+
+    fetch('wellness_history.csv')
+      .then(r => { if (!r.ok) throw new Error(r.status); return r.text(); })
+      .then(text => renderChart(parseCSV(text)))
+      .catch(err => {
+        document.getElementById('loading').textContent = `Fehler beim Laden der Daten: ${err}`;
+      });
+  </script>
+</body>
+</html>
